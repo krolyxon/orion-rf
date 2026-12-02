@@ -6,6 +6,7 @@
 //! and releases them on return, so the menu regains control afterwards.
 
 pub mod badusb;
+pub mod ble_mouse;
 pub mod device_check;
 pub mod nrf_tools;
 pub mod sysinfo;

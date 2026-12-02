@@ -5,14 +5,15 @@
 //! order. Selecting BadUSB or NRF Tools enters a submenu; BACK from a submenu
 //! returns to the main menu. Restart shows a YES/NO confirm dialog.
 //!
-//! BadUSB, NRF Tools, WiFi Scan, WiFi Analyzer, System Info and Device Check
-//! dispatch to their real apps; the remaining entries still land in
+//! BadUSB, NRF Tools, WiFi Scan, WiFi Analyzer, System Info, Device Check and
+//! BLE Mouse dispatch to their real apps; the remaining entries still land in
 //! [`StubApp`] until their phase lands.
 
 use esp_idf_hal::delay::FreeRtos;
 
 use crate::apps::{
-    badusb, device_check, nrf_tools, sysinfo, wifi_analyzer, wifi_scan, App, AppCtx, StubApp,
+    badusb, ble_mouse, device_check, nrf_tools, sysinfo, wifi_analyzer, wifi_scan, App, AppCtx,
+    StubApp,
 };
 use crate::board::board::Board;
 use crate::drivers::buttons::{debounce, Buttons};
@@ -178,6 +179,7 @@ fn launch(display: &mut Display, buttons: &mut Buttons, board: &mut Board, nav: 
             6 => run_app(display, buttons, board, sysinfo::SysInfo),
             7 => run_app(display, buttons, board, device_check::DeviceCheck),
             8 => confirm_restart(display, buttons),
+            9 => run_app(display, buttons, board, ble_mouse::BleMouse),
             other => run_stub(display, buttons, board, MAIN[other]),
         },
         Screen::Nrf => {
