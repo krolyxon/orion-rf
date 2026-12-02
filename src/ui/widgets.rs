@@ -21,3 +21,27 @@ pub fn stub(d: &mut Display, name: &str) {
     d.text(0, 54, "BACK to return");
     d.flush();
 }
+
+/// One list row, optionally inverted (u8g2 `drawBox` + `setDrawColor(0)`).
+/// The caller owns the buffer and `flush`.
+pub fn row(d: &mut Display, y: i32, text: &str, selected: bool) {
+    if selected {
+        d.fill_rect(0, y - 10, 128, 12);
+        d.text_rev(2, y, text);
+    } else {
+        d.text(2, y, text);
+    }
+}
+
+/// A list row with a left label and a right-hand status column
+/// (Device Check `NRF1 ... OK`).
+pub fn row_pair(d: &mut Display, y: i32, label: &str, status: &str, selected: bool) {
+    if selected {
+        d.fill_rect(0, y - 9, 128, 10);
+        d.text_rev(2, y, label);
+        d.text_rev(80, y, status);
+    } else {
+        d.text(2, y, label);
+        d.text(80, y, status);
+    }
+}

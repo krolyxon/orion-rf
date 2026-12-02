@@ -9,13 +9,14 @@
 
 use embedded_graphics::{
     mono_font::{
-        ascii::{FONT_6X10, FONT_9X18_BOLD},
+        ascii::{FONT_5X8, FONT_6X10, FONT_9X18_BOLD},
         MonoFont, MonoTextStyle,
     },
     pixelcolor::BinaryColor,
     prelude::*,
-    primitives::{PrimitiveStyle, Rectangle},
+    primitives::{Line, PrimitiveStyle, Rectangle},
     text::{Baseline, Text},
+    Pixel,
 };
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_idf_hal::i2c::I2cDriver;
@@ -79,10 +80,61 @@ impl Display {
         self.draw_text(x, y, s, &FONT_9X18_BOLD, BinaryColor::On);
     }
 
+    /// Small text (`u8g2_font_5x8_tr`): used by scan counters, details and the
+    /// analyzer header.
+    pub fn text_small(&mut self, x: i32, y: i32, s: &str) {
+        self.draw_text(x, y, s, &FONT_5X8, BinaryColor::On);
+    }
+
+    /// Reversed small text (u8g2 `setDrawColor(0)` + 5x8 font).
+    pub fn text_small_rev(&mut self, x: i32, y: i32, s: &str) {
+        self.draw_text(x, y, s, &FONT_5X8, BinaryColor::Off);
+    }
+
     /// Filled rectangle (u8g2 `drawBox`).
     pub fn fill_rect(&mut self, x: i32, y: i32, w: u32, h: u32) {
         let _ = Rectangle::new(Point::new(x, y), Size::new(w, h))
             .into_styled(PrimitiveStyle::with_fill(BinaryColor::On))
+            .draw(&mut self.raw);
+    }
+
+    /// Rectangle outline (u8g2 `drawFrame`).
+    pub fn frame(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        let _ = Rectangle::new(Point::new(x, y), Size::new(w, h))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(&mut self.raw);
+    }
+
+    /// Single pixel on.
+    pub fn pixel(&mut self, x: i32, y: i32) {
+        let _ = Pixel(Point::new(x, y), BinaryColor::On).draw(&mut self.raw);
+    }
+
+    /// u8g2 `drawXBMP`: a `w`x`h` monochrome bitmap, LSB-first within each row,
+    /// rows padded to a byte boundary.
+    pub fn bitmap(&mut self, x: i32, y: i32, w: u32, h: u32, data: &[u8]) {
+        let stride = (w as usize + 7) / 8;
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                let byte = data[row * stride + col / 8];
+                if byte & (1 << (col % 8)) != 0 {
+                    self.pixel(x + col as i32, y + row as i32);
+                }
+            }
+        }
+    }
+
+    /// Line (u8g2 `drawLine`). Used by the WiFi Analyzer graph.
+    pub fn line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32) {
+        let _ = Line::new(Point::new(x1, y1), Point::new(x2, y2))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
+            .draw(&mut self.raw);
+    }
+
+    /// Vertical line (u8g2 `drawVLine`). Used for the analyzer spike marker.
+    pub fn vline(&mut self, x: i32, y: i32, h: u32) {
+        let _ = Line::new(Point::new(x, y), Point::new(x, y + h as i32 - 1))
+            .into_styled(PrimitiveStyle::with_stroke(BinaryColor::On, 1))
             .draw(&mut self.raw);
     }
 
