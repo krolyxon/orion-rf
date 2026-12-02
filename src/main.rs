@@ -5,17 +5,20 @@
 mod apps;
 mod board;
 mod drivers;
+mod hal;
 mod ui;
 
 use core::cell::RefCell;
 
 use esp_idf_hal::i2c::{config::Config as I2cConfig, I2cDriver};
 use esp_idf_hal::peripherals::Peripherals;
+use esp_idf_hal::spi::{SpiDriver, SpiDriverConfig};
 use esp_idf_hal::units::FromValueType;
 
-use board::board::{Board, Cc1101Pins, NrfPins, SharedI2c};
+use board::board::{Board, Cc1101Pins, SharedI2c};
 use drivers::buttons::Buttons;
 use drivers::display::Display;
+use drivers::nrf24::Nrf24;
 
 fn main() {
     // Required once so esp-idf-sys runtime patches link. See
@@ -51,21 +54,42 @@ fn main() {
         pins.gpio2.degrade_input_output(), // LEFT
     );
 
+    // SPI2 bus shared by the two NRF24 radios. It is leaked because both
+    // radios live for the whole program; each device gets hardware CS and its
+    // own CE pin.
+    let nrf_bus = SpiDriver::new(
+        peripherals.spi2,
+        pins.gpio18,       // SCK
+        pins.gpio17,       // MOSI
+        Some(pins.gpio16), // MISO
+        &SpiDriverConfig::new(),
+    )
+    .expect("spi2 init");
+    let nrf_bus: &'static SpiDriver<'static> = Box::leak(Box::new(nrf_bus));
+
+    let nrf1 = Nrf24::new(
+        nrf_bus,
+        pins.gpio11.degrade_input_output(), // CSN1
+        pins.gpio10.degrade_input_output(), // CE1
+    )
+    .expect("nrf1 init");
+    let nrf2 = Nrf24::new(
+        nrf_bus,
+        pins.gpio13.degrade_input_output(), // CSN2
+        pins.gpio12.degrade_input_output(), // CE2
+    )
+    .expect("nrf2 init");
+
     // Everything the radio/NFC phases will consume, owned up front.
     let mut board = Board {
         i2c: i2c_bus,
-        modem: peripherals.modem,
-        spi2: peripherals.spi2,
+        modem: Some(peripherals.modem),
+        wifi: None,
+        temp_sensor: Some(peripherals.temp_sensor),
+        temp: None,
+        nrf1,
+        nrf2,
         spi3: peripherals.spi3,
-        nrf: NrfPins {
-            sck: pins.gpio18.degrade_input_output(),
-            miso: pins.gpio16.degrade_input_output(),
-            mosi: pins.gpio17.degrade_input_output(),
-            ce1: pins.gpio10.degrade_input_output(),
-            csn1: pins.gpio11.degrade_input_output(),
-            ce2: pins.gpio12.degrade_input_output(),
-            csn2: pins.gpio13.degrade_input_output(),
-        },
         cc1101: Cc1101Pins {
             sck: pins.gpio15.degrade_input_output(),
             miso: pins.gpio41.degrade_input_output(),
