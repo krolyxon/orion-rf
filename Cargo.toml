@@ -30,6 +30,21 @@ ssd1306 = "0.10.0"
 esp-idf-hal = "0.46"
 # Shared I2C bus: one I2cDriver behind a RefCell, handed to OLED + (later) PN532
 embedded-hal-bus = "0.3"
+# Fixed-capacity lists for scan results (SSIDs, access points) without alloc churn
+heapless = "0.9"
 
 [build-dependencies]
 embuild = "0.33"
+
+# BadUSB: ESP-IDF v5.5 does not bundle TinyUSB any more, so pull the
+# Espressif-managed `esp_tinyusb` component (supports IDF >= 5.3 / S3 OTG).
+# Bindings live in `esp_idf_sys::tinyusb` to avoid duplicate root symbols.
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/esp_tinyusb", version = "3.0.1" }
+bindings_header = "src/hal/tinyusb_bindings.h"
+bindings_module = "tinyusb"
+
+# Extra ESP-IDF headers folded into the root `esp_idf_sys` bindings. Header
+# only: no component is built. Currently exposes `esp_chip_info` for System Info.
+[[package.metadata.esp-idf-sys.extra_components]]
+bindings_header = "src/hal/idf_bindings.h"

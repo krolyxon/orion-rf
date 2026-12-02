@@ -3,6 +3,9 @@
 /target
 /Cargo.lock
 
+# ESP-IDF component manager lockfile (regenerated per build)
+/components_*.lock
+
 # Clangd cache
 .cache
 

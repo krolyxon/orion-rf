@@ -10,3 +10,7 @@ CONFIG_FREERTOS_IDLE_TASK_STACKSIZE=4096
 # that allocate large stack variables; or better yet - use 
 # `std::thread::Builder::new().stack_size(XXX)` for spawning
 CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=4096
+
+# BadUSB / USB HID: TinyUSB HID device class (managed esp_tinyusb component).
+CONFIG_TINYUSB_HID_COUNT=1
+CONFIG_TINYUSB_DEBUG_LEVEL=0

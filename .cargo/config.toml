@@ -11,6 +11,16 @@ build-std = ["std", "panic_abort"]
 
 [env]
 MCU = "esp32s3"
+
+# TinyUSB bindings (BadUSB). Two fixes for esp-idf-sys 0.37.2 + esp_tinyusb 3.0.1:
+#  * `CFG_TUSB_MCU` is a PUBLIC compile option of the esp_tinyusb component and
+#    never reaches bindgen, so TinyUSB takes its "unknown MCU" branch and fails
+#    on 'FreeRTOS.h'. The firmware is S3-only, so pin it here.
+#  * esp-idf-sys' own `bindings.h` pulls in TinyUSB headers whenever the extra
+#    component is enabled, but that block still expects the esp_tinyusb 2.x
+#    headers. Undefine the component macro for bindgen only; the dedicated
+#    `tinyusb` bindings module includes the 3.x headers itself.
+BINDGEN_EXTRA_CLANG_ARGS = { value = "-DCFG_TUSB_MCU=OPT_MCU_ESP32S3 -UESP_IDF_COMP_ESPRESSIF__ESP_TINYUSB_ENABLED", force = true }
 ESP_IDF_VERSION = "v5.5.3"
 ESP_IDF_TOOLS_INSTALL_DIR = "workspace"
 # Replaces ~/export-esp.sh — bindgen (esp-idf-sys) needs libclang from the esp toolchain.
