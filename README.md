@@ -70,7 +70,6 @@ All features are intended for laboratory signal testing against owned/authorized
 
 > **Note:** the firmware is being rewritten from the Arduino/PlatformIO build to **Rust on
 > `std` ESP-IDF**. The table below reflects the feature set (parity target for the rewrite).
-> See `CLAUDE.md` for the rewrite architecture and phased plan.
 
 | Feature | Status |
 |---|---|
