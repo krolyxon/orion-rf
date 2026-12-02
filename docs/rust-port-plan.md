@@ -1,6 +1,8 @@
 # ORION-RF Rust Port — Implementation Plan
 
-Status: planning complete, implementation pending.
+Status: planning complete. BadUSB (phase 1), the phase-2 feature apps (WiFi Scan, WiFi
+Analyzer, System Info, Device Check probes), and the NRF24 tools are implemented. CC1101 RF,
+BLE Scan/Mouse, and NFC still land in `StubApp`.
 Source of truth for behavior: `src-arduino/` + `lib-arduino/` (kept until hardware verification).
 Target: Rust firmware under `src/`, built with the existing `esp` toolchain / ESP-IDF v5.5.3.
 
@@ -57,6 +59,13 @@ Arduino build.**
   `Invoke-WebRequest` URL.
 - The other 12 payloads are ported 1:1, including the ASCII-art demo, RickRoll, Matrix, fake
   terminal/update/BSOD, glitch, ASCII spam, hacker typer, desktop ghost, and fork bomb.
+
+Implementation note: the Arduino payload-10 blob is corrupt in-tree — its decoded bytes stop being
+valid UTF-16 exactly where the inner gzip payload begins, so it cannot be replayed verbatim. The
+Rust port therefore rebuilds an equivalent script (disable Defender realtime monitoring + TCP
+reverse shell to the configured host) from a template instead of re-encoding the original blob.
+Everything else about the command sequence (Win+R, elevation, UAC left-arrow, hidden
+`-EncodedCommand`) matches the Arduino flow.
 
 ### 2.2 Build verification
 
@@ -221,7 +230,10 @@ only if they remove duplication across the scan apps.
 
 - `line(x1, y1, x2, y2)` — WiFi Analyzer graph.
 - `vline(x, y, h)` — analyzer spike marker.
-- `frame(x, y, w, h)` — System Info boxes.
+- `frame(x, y, w, h)` — System Info boxes. *(done; used by the BadUSB progress bar)*
+- `pixel(x, y)` — bitmap blitting and spikes. *(done)*
+- `bitmap(x, y, w, h, data)` — u8g2 `drawXBMP` equivalent, LSB-first rows padded to a byte.
+  *(done; BadUSB "Running:" screen)*
 - `set_color` style reversed drawing is already covered by `text_rev` + `fill_rect`.
 - Small font variant (`FONT_5X8`) for the list/detail screens that used
   `u8g2_font_5x8_tr`. Add `text_small` / `text_small_rev` wrappers; keep `FONT_6X10` for the
@@ -234,20 +246,27 @@ only if they remove duplication across the scan apps.
 ### 5.1 NRF24 (`src/drivers/nrf24.rs`)
 
 Minimal in-tree register driver over `embedded_hal::spi::SpiDevice` + CE `PinDriver<Output>`.
+Implemented in `src/drivers/nrf24.rs`; `main` builds the SPI2 driver once, leaks it, and gives
+each radio its own `SpiDeviceDriver` (hardware CS) at 10 MHz. `Board` owns the two `Nrf24`s and the
+jammer app (`src/apps/nrf_tools.rs`) borrows them.
 
 - Commands: `R_REGISTER=0x00`, `W_REGISTER=0x20`, `R_RX_PAYLOAD=0x61`, `W_TX_PAYLOAD=0xA0`,
   `FLUSH_TX=0xE1`, `FLUSH_RX=0xE2`, `NOP=0xFF`.
-- Registers used: `CONFIG=0x00`, `EN_AA=0x01`, `SETUP_AW=0x03`, `RF_CH=0x05`, `RF_SETUP=0x06`,
-  `STATUS=0x07`, `RX_ADDR_P0=0x0A`, `TX_ADDR=0x10`, `FIFO_STATUS=0x17`.
+- Registers used: `CONFIG=0x00`, `EN_AA=0x01`, `SETUP_AW=0x03`, `SETUP_RETR=0x04`,
+  `RF_CH=0x05`, `RF_SETUP=0x06`, `STATUS=0x07`, `RX_ADDR_P0=0x0A`, `TX_ADDR=0x10`,
+  `FIFO_STATUS=0x17`.
 - `begin()` mirrors RF24:
-  - `EN_AA=0`, `SETUP_AW=0x03` (5-byte address), `RF_CH=76`, flush FIFOs, clear status.
+  - `EN_AA=0`, `SETUP_AW=0x03` (5-byte address), `SETUP_RETR=0` (`setRetries(0,0)`),
+    `RF_CH=76`, flush FIFOs, clear status.
   - `CONFIG`: PWR_UP=1, PRIM_RX=0, CRC disabled (`EN_CRC=0`), IRQ masks as RF24 defaults.
-  - `RF_SETUP`: 2 Mbps (`bit3`), PA max (`bits1:0 = 3`).
+  - `RF_SETUP=0x0F`: 2 Mbps (`RF_DR_HIGH`, bit3) + PA max (`RF_PWR`, bits2:1 = 3) + the
+    LNA bit (`setPALevel(RF24_PA_MAX, true)`).
   - `TX_ADDR = RX_ADDR_P0 = E7:E7:E7:E7:E7`, 5 bytes.
   - CE high (TX mode) after configuration.
 - `set_channel(ch)` writes `RF_CH`.
-- `write_fast(payload)` issues `W_TX_PAYLOAD`; if `FIFO_STATUS.TX_FULL` is set, `FLUSH_TX` then
-  write once. This is enough for the jammer loops and avoids blocking.
+- `write_fast(payload)` pads to the static 32-byte width (as RF24 does with dynamic payloads
+  off), issues `W_TX_PAYLOAD`, and raises CE. If `FIFO_STATUS.TX_FULL` is set, `FLUSH_TX` runs
+  first so the loop never blocks.
 - `power_down()` clears `PWR_UP` and drives CE low.
 - `is_chip_connected()` reads `SETUP_AW` and accepts values 1–3 (RF24-compatible check).
 - `check()` used by Device Check: `power_down()`, 5 ms, `begin()`, 5 ms, `is_chip_connected()`.
@@ -323,13 +342,15 @@ Thin Rust layer over `esp_tinyusb` + TinyUSB's HID device class.
   - `tud_hid_descriptor_report_cb` → report descriptor pointer.
   - `tud_hid_get_report_cb` → 0.
   - `tud_hid_set_report_cb` → ignore (LED state).
-- `send_report(modifiers, keys)` waits briefly for `tud_hid_ready()`, calls `tud_hid_report(1,
-  report, 8)`.
+- `send(modifiers, keys)` waits briefly for `tud_hid_n_ready(0)`, then calls
+  `tud_hid_n_report(0, 0, report, 8)`. (`tud_hid_ready`/`tud_hid_report` are C `static inline`
+  helpers and are not emitted as symbols, so the numbered variants are the stable entry points.)
 - `press/release/print` mirror `USBHIDKeyboard`:
   - ASCII→HID keycode table (same layout as the esp32-nimble keyboard example).
-  - `print(&str)` presses each character, releases, 7 ms between reports.
-  - `run_shortcut(gui, 'r')` sends left-GUI + `r`.
-  - `enter()`, `left_arrow()`.
+  - `press(mod, key)` presses, waits 7 ms, releases (`release_all`); `print(&str)` types character
+    by character via `type_char`.
+  - `shortcut(key)` sends left-GUI + `key`; `run_command(cmd)` is Win+R, wait, type, Enter.
+  - `enter()`, `left_arrow()`, `hold()`, `type_slow(&str, delay_ms)`.
 - `wait_mounted(ms)` polls `tud_mounted()` so payloads do not type into nowhere.
 - `BadUsb` app owns install/uninstall around each payload, draws the Arduino
   "Running: <name>" screen with a progress bar, and ports all 14 payload sequences. The two
@@ -343,7 +364,8 @@ Use the single `EspWifi` stored in `Board`.
 
 - Draw "Scanning WiFi...".
 - `wifi.set_configuration(&Configuration::Client(ClientConfiguration::default()))`,
-  `wifi.start()`, `wifi.scan()` (blocking).
+  `wifi.start()`, `wifi.disconnect()` (parity with Arduino), `wifi.scan_n::<30>()` (blocking,
+  no heap allocation).
 - Copy up to 30 `AccessPointInfo` results into a `heapless::Vec`, preserving SSID, RSSI, channel,
   and auth (`auth_method != Some(AuthMethod::None)` for "secured").
 - 3-row list with first row inverted, `n/total` counter, UP/DOWN move, SELECT shows details for
@@ -465,6 +487,18 @@ Using `esp32-nimble`'s `BLEHIDDevice`.
 
 Build after each step; do not batch the whole port behind one compile.
 
+### Feature phases (delivery order)
+
+Each phase lands one complete menu feature, builds clean, and then stops for review.
+
+1. **BadUSB** — `src/hal/usb_hid.rs` + `src/apps/badusb.rs`, TinyUSB managed component, all 14
+   payloads, parameterized C2 host. *(done)*
+2. **Phase-2 apps** — WiFi Scan, WiFi Analyzer, System Info, Device Check probes. *(done)*
+3. **NRF tools** — `src/drivers/nrf24.rs` + `src/apps/nrf_tools.rs`, both radios on the leaked
+   SPI2 bus, all seven channel sets wired (including the Zigbee/RC cases the Arduino switch
+   accidentally skipped). *(done)*
+4. Remaining features in the order below.
+
 ---
 
 ## 8. Known pitfalls / notes
@@ -474,6 +508,15 @@ Build after each step; do not batch the whole port behind one compile.
 - **Managed component build**: adding `esp_tinyusb` triggers a component-manager download on the
   next build; network access is available in this environment. If the registry is unavailable,
   the build fails before Rust compilation.
+- **esp_tinyusb 3.0.1 + esp-idf-sys 0.37.2 bindgen**: two workarounds live in `.cargo/config.toml`
+  (`BINDGEN_EXTRA_CLANG_ARGS`):
+  - the component's PUBLIC `-DCFG_TUSB_MCU=OPT_MCU_ESP32S3` never reaches bindgen, so TinyUSB takes
+    its "unknown MCU" branch and binding generation fails on `FreeRTOS.h`; supply the define to
+    every bindgen run instead;
+  - esp-idf-sys' own `bindings.h` includes TinyUSB headers as soon as the extra component is
+    enabled, but that block still assumes the esp_tinyusb 2.x header layout. Undefine the component
+    macro for bindgen only; the dedicated `bindings_module = "tinyusb"` header includes the 3.x
+    headers itself.
 - **Bindgen duplication**: keep TinyUSB bindings in a separate module; don't include `tinyusb.h`
   from the root bindings header.
 - **USB pins**: TinyUSB uses GPIO19/20. While BadUSB is installed, USB-Serial-JTAG logging/flashing
