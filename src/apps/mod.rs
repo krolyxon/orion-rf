@@ -5,6 +5,13 @@
 //! borrows the shared resources through [`AppCtx`] for the duration of `run`
 //! and releases them on return, so the menu regains control afterwards.
 
+pub mod badusb;
+pub mod device_check;
+pub mod nrf_tools;
+pub mod sysinfo;
+pub mod wifi_analyzer;
+pub mod wifi_scan;
+
 use esp_idf_hal::delay::FreeRtos;
 
 use crate::board::board::Board;
@@ -38,12 +45,24 @@ pub struct StubApp {
 impl App for StubApp {
     fn run(&mut self, ctx: &mut AppCtx) -> AppResult {
         widgets::stub(ctx.display, self.name);
-        loop {
-            if ctx.buttons.back() {
-                debounce();
-                return AppResult::Back;
-            }
-            FreeRtos::delay_ms(20);
-        }
+        wait_for_back(ctx);
+        AppResult::Back
     }
+}
+
+/// Block until BACK is pressed, then apply the standard debounce.
+pub fn wait_for_back(ctx: &mut AppCtx) {
+    while !ctx.buttons.back() {
+        FreeRtos::delay_ms(20);
+    }
+    debounce();
+}
+
+/// Show a two-line notice and block until BACK is pressed.
+pub fn notice(ctx: &mut AppCtx, line1: &str, line2: &str) {
+    ctx.display.clear();
+    ctx.display.text(0, 24, line1);
+    ctx.display.text(0, 44, line2);
+    ctx.display.flush();
+    wait_for_back(ctx);
 }

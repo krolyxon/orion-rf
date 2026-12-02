@@ -5,12 +5,15 @@
 //! order. Selecting BadUSB or NRF Tools enters a submenu; BACK from a submenu
 //! returns to the main menu. Restart shows a YES/NO confirm dialog.
 //!
-//! Phase 1 dispatches every feature except the submenu entries and Restart to
-//! [`StubApp`]; later phases swap in the real apps.
+//! BadUSB, NRF Tools, WiFi Scan, WiFi Analyzer, System Info and Device Check
+//! dispatch to their real apps; the remaining entries still land in
+//! [`StubApp`] until their phase lands.
 
 use esp_idf_hal::delay::FreeRtos;
 
-use crate::apps::{App, AppCtx, StubApp};
+use crate::apps::{
+    badusb, device_check, nrf_tools, sysinfo, wifi_analyzer, wifi_scan, App, AppCtx, StubApp,
+};
 use crate::board::board::Board;
 use crate::drivers::buttons::{debounce, Buttons};
 use crate::drivers::display::Display;
@@ -99,7 +102,11 @@ pub fn run(display: &mut Display, buttons: &mut Buttons, board: &mut Board) -> !
     loop {
         if buttons.up() {
             let len = nav.items().len();
-            nav.index = if nav.index == 0 { len - 1 } else { nav.index - 1 };
+            nav.index = if nav.index == 0 {
+                len - 1
+            } else {
+                nav.index - 1
+            };
             draw(display, &mut nav);
             debounce();
         } else if buttons.down() {
@@ -166,12 +173,37 @@ fn launch(display: &mut Display, buttons: &mut Buttons, board: &mut Board, nav: 
         Screen::Main => match nav.index {
             0 => nav.enter(Screen::Badusb),
             2 => nav.enter(Screen::Nrf),
+            4 => run_app(display, buttons, board, wifi_scan::WifiScan),
+            5 => run_app(display, buttons, board, wifi_analyzer::WifiAnalyzer),
+            6 => run_app(display, buttons, board, sysinfo::SysInfo),
+            7 => run_app(display, buttons, board, device_check::DeviceCheck),
             8 => confirm_restart(display, buttons),
             other => run_stub(display, buttons, board, MAIN[other]),
         },
-        Screen::Nrf => run_stub(display, buttons, board, NRF_TOOLS[nav.index]),
-        Screen::Badusb => run_stub(display, buttons, board, BADUSB[nav.index]),
+        Screen::Nrf => {
+            if let Some(app) = nrf_tools::NrfTools::for_index(nav.index) {
+                run_app(display, buttons, board, app);
+            }
+        }
+        Screen::Badusb => {
+            let mut app = badusb::BadUsb { index: nav.index };
+            let mut ctx = AppCtx {
+                display,
+                buttons,
+                board,
+            };
+            let _ = app.run(&mut ctx);
+        }
     }
+}
+
+fn run_app(display: &mut Display, buttons: &mut Buttons, board: &mut Board, mut app: impl App) {
+    let mut ctx = AppCtx {
+        display,
+        buttons,
+        board,
+    };
+    let _ = app.run(&mut ctx);
 }
 
 fn run_stub(display: &mut Display, buttons: &mut Buttons, board: &mut Board, name: &'static str) {
